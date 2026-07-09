@@ -106,6 +106,24 @@ def api(access, secret, path, body=None):
     raise last
 
 
+def sc_list(resp):
+    """Normalize an SC list response to a flat list of objects.
+
+    Many SC endpoints (/scan, /asset, …) return {"usable": [...], "manageable": [...]}
+    instead of a plain list. Which array an object lands in depends on the user's
+    ownership/permissions — e.g. scans a user *owns* appear under "manageable" and may
+    NOT appear under "usable". We merge BOTH and dedupe by id so no object is missed
+    regardless of how the org user is permissioned. Plain-list responses pass through.
+    """
+    if isinstance(resp, dict):
+        seen = {}
+        for arr in (resp.get("usable") or [], resp.get("manageable") or []):
+            for o in arr:
+                seen[o.get("id", id(o))] = o
+        return list(seen.values())
+    return resp or []
+
+
 def parse_iplist(s):
     """ipList text -> list of (start_int, end_int, label). Handles CIDR / range / single IP.
     SC separates entries with commas, newlines, carriage returns, or spaces — split on all."""
@@ -185,7 +203,7 @@ def collect():
     # ── LAYER 1: CONFIGURED — scan-zone subnets ────────────────────────────────
     subnets = []   # [start, end, label, zone, reached_count, targeted_ips]
     zones = {}
-    for z in api(a_acc, a_sec, "/zone?fields=id,name,ipList"):
+    for z in sc_list(api(a_acc, a_sec, "/zone?fields=id,name,ipList")):
         nm = z["name"]
         parsed = parse_iplist(z.get("ipList"))
         zones[nm] = {"name": nm, "subnets": len(parsed),
@@ -201,8 +219,7 @@ def collect():
     # kept SEPARATE (they only re-scan already-found hosts) — listed, not counted.
     T_ivs, asset_scans, ip_scans = [], [], 0
     scans_resp = api(o_acc, o_sec, "/scan?fields=id,name,ipList,assets,schedule")
-    scan_list = scans_resp.get("usable", scans_resp) if isinstance(scans_resp, dict) else scans_resp
-    for s in scan_list:
+    for s in sc_list(scans_resp):        # merges usable + manageable (see sc_list)
         sched = s.get("schedule") or {}
         if str(sched.get("enabled", "true")).lower() == "false":
             continue                                   # disabled scan targets nothing
