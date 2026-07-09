@@ -1,0 +1,9 @@
+# never commit secrets, runtime state, or generated output
+config.env
+snapshots/
+state/
+*.lock
+sc_scope.html
+*.tmp
+*.csv
+__pycache__/
